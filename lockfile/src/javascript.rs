@@ -153,6 +153,12 @@ fn is_yarn_v2(yaml: &&serde_yaml::Mapping) -> bool {
     yaml.iter().any(|(k, _v)| k.as_str().unwrap_or_default() == "__metadata")
 }
 
+fn split_yarn_locator(locator: &str) -> Option<(&str, &str)> {
+    // A leading `@` is part of the scope, not the resolver separator.
+    let (separator, _) = locator.match_indices('@').find(|(index, _)| *index != 0)?;
+    Some((&locator[..separator], &locator[separator + 1..]))
+}
+
 impl Parse for YarnLock {
     /// Parses `yarn.lock` files into a vec of packages
     fn parse(&self, data: &str) -> anyhow::Result<Vec<Package>> {
@@ -184,8 +190,8 @@ impl Parse for YarnLock {
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| anyhow!("Failed to parse yarn resolution field"))?;
 
-            let (name, mut resolver) = match resolution[1..].split_once('@') {
-                Some((name, resolver)) => (&resolution[..name.len() + 1], resolver.to_owned()),
+            let (name, mut resolver) = match split_yarn_locator(resolution) {
+                Some((name, resolver)) => (name, resolver.to_owned()),
                 None => {
                     return Err(anyhow!(
                         "Failed to parse yarn resolution field for '{}'",
@@ -197,8 +203,8 @@ impl Parse for YarnLock {
             // Extract original resolver from patch.
             if let Some((_, patch)) = resolver.split_once("patch:") {
                 // Extract resolver from `@scope/package@RESOLVER#patch`.
-                let patch = patch[1..].split_once('@');
-                let subresolver = patch.and_then(|(_, resolver)| resolver.split_once('#'));
+                let subresolver =
+                    split_yarn_locator(patch).and_then(|(_, resolver)| resolver.split_once('#'));
                 resolver = match subresolver {
                     Some((resolver, _)) => resolver.to_owned(),
                     None => {
@@ -660,6 +666,77 @@ mod tests {
 
         for expected_pkg in expected_pkgs {
             assert!(pkgs.contains(&expected_pkg));
+        }
+    }
+
+    #[test]
+    fn lock_parse_yarn_utf8_workspace() {
+        let pkgs = YarnLock
+            .parse(
+                r#"
+__metadata:
+  version: 6
+"éclair@workspace:.":
+  resolution: "éclair@workspace:."
+  dependencies:
+    ms: "npm:2.1.3"
+"ms@npm:2.1.3":
+  version: 2.1.3
+  resolution: "ms@npm:2.1.3"
+"#,
+            )
+            .unwrap();
+
+        assert_eq!(pkgs, [Package {
+            name: "ms".into(),
+            version: PackageVersion::FirstParty("2.1.3".into()),
+            package_type: PackageType::Npm,
+        }]);
+    }
+
+    #[test]
+    fn lock_parse_yarn_utf8_package_and_patch() {
+        let pkgs = YarnLock
+            .parse(
+                r#"
+__metadata:
+  version: 6
+"@équipe/éclair@npm:1.0.0":
+  version: 1.0.0
+  resolution: "@équipe/éclair@npm:1.0.0"
+"éclair@patch:éclair@npm%3A1.2.3#./patch":
+  version: 1.2.3
+  resolution: "éclair@patch:éclair@npm%3A1.2.3#./patch"
+"#,
+            )
+            .unwrap();
+
+        assert_eq!(pkgs, [
+            Package {
+                name: "@équipe/éclair".into(),
+                version: PackageVersion::FirstParty("1.0.0".into()),
+                package_type: PackageType::Npm,
+            },
+            Package {
+                name: "éclair".into(),
+                version: PackageVersion::FirstParty("1.2.3".into()),
+                package_type: PackageType::Npm,
+            },
+        ]);
+    }
+
+    #[test]
+    fn lock_parse_yarn_malformed_locator() {
+        for (resolution, message) in [
+            ("éclair", "Failed to parse yarn resolution field"),
+            ("@scope/éclair", "Failed to parse yarn resolution field"),
+            ("package@patch:", "Failed to parse yarn patch dependency"),
+            ("package@patch:éclair@npm%3A1.2.3", "Failed to parse yarn patch dependency"),
+        ] {
+            let lock =
+                format!("__metadata:\n  version: 6\npackage:\n  resolution: {resolution:?}\n");
+            let error = YarnLock.parse(&lock).unwrap_err();
+            assert!(error.to_string().starts_with(message), "{error}");
         }
     }
 
