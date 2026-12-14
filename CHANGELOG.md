@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Fixed
+
+- Prevent a panic when parsing Yarn Berry lockfiles with package names starting with a multibyte character
+
 ## 7.5.0 - 2025-04-01
 
 ### Changed
