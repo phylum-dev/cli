@@ -695,6 +695,27 @@ __metadata:
     }
 
     #[test]
+    fn lock_parse_yarn_utf8_workspace_member() {
+        let pkgs = YarnLock
+            .parse(
+                r#"
+__metadata:
+  version: 6
+"éclair@workspace:packages/eclair":
+  resolution: "éclair@workspace:packages/eclair"
+"#,
+            )
+            .unwrap();
+
+        let expected = Package {
+            name: "éclair".into(),
+            version: PackageVersion::Path(None),
+            package_type: PackageType::Npm,
+        };
+        assert_eq!(pkgs, [expected]);
+    }
+
+    #[test]
     fn lock_parse_yarn_utf8_package_and_patch() {
         let pkgs = YarnLock
             .parse(
@@ -733,8 +754,14 @@ __metadata:
             ("package@patch:", "Failed to parse yarn patch dependency"),
             ("package@patch:éclair@npm%3A1.2.3", "Failed to parse yarn patch dependency"),
         ] {
-            let lock =
-                format!("__metadata:\n  version: 6\npackage:\n  resolution: {resolution:?}\n");
+            let lock = format!(
+                r#"
+__metadata:
+  version: 6
+package:
+  resolution: "{resolution}"
+"#,
+            );
             let error = YarnLock.parse(&lock).unwrap_err();
             assert!(error.to_string().starts_with(message), "{error}");
         }
